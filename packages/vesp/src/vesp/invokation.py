@@ -3,7 +3,7 @@ from abc import abstractmethod
 import asyncio
 import inspect
 from typing import Any, Awaitable, Callable, Literal, TypeAlias, TypeVar, Generic, TypedDict
-from vesp._utils import invoke_funcs
+from vesp._utils.invoke_funcs import invoke_funcs
 from vesp.errors import InvalidStateError
 from vespwood.run import Run, RunRestoreData
 
@@ -138,6 +138,7 @@ class Invokation(Generic[_O]):
     def promise_output(self, output: OutputFuture[_O]):
         if self._completion_promised:
             raise InvalidStateError("Can not promise new output once completion promised")
+        self._outputs.append(output)
         for callback in self._on_output_callbacks:
             output.add_on_output_callback(callback)
         asyncio.create_task(invoke_funcs(self._on_output_promise_callbacks, output))
@@ -146,8 +147,8 @@ class Invokation(Generic[_O]):
         if self._completion_promised:
             raise ValueError("Completion already promised")
         self._completion_promised = True
-        combined_awaitable = asyncio.create_task(asyncio.gather(*self._outputs))
-        combined_awaitable.add_done_callback(lambda t: invoke_funcs(self._on_complete_callbacks, t.result()))
+        combined_awaitable = asyncio.gather(*self._outputs)
+        combined_awaitable.add_done_callback(lambda t: asyncio.create_task(invoke_funcs(self._on_complete_callbacks, t.result())))
         combined_awaitable.add_done_callback(lambda t: self._combined_future.set_result(t.result()))
 
     def pause(self, msg: Any | None) -> bool:
@@ -179,6 +180,7 @@ class Invokation(Generic[_O]):
         self._on_output_promise_callbacks.append(callback)
 
     def add_on_output_callback(self, callback: Callable[[_O], None]):
+        self._on_output_callbacks.append(callback)
         for output in self._outputs:
             output.add_on_output_callback(callback)
 

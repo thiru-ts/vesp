@@ -112,12 +112,14 @@ class Agent(BaseAgent[I, O]):
             generator = self.__prepare_args__(*args, **kwds)
             next_task = asyncio.create_task(anext(generator))
             def on_task_done(t: asyncio.Task):
-                awaitable = on_args(t.result())
                 try:
-                    next_task = asyncio.create_task(generator.asend(awaitable))
-                    next_task.add_done_callback(on_task_done)
+                    prepared_args = t.result()
                 except StopAsyncIteration:
                     invokation.promise_complete()
+                    return
+                awaitable = on_args(prepared_args)
+                next_task = asyncio.create_task(generator.asend(awaitable))
+                next_task.add_done_callback(on_task_done)
             next_task.add_done_callback(on_task_done)
 
         elif inspect.iscoroutinefunction(self.prepare_args):

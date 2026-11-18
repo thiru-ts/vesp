@@ -56,7 +56,7 @@ class _Prompt(Message):
         self._hooks: list[Hook] = hooks
         self._validators: list[Validator] = validators
         self._saves: Saves | None = saves
-        self._tag: Tag = Tag(tag)
+        self._tag: Tag | None = Tag(tag) if tag else None
         self._hooks_args = {}
         self._tools_args = {}
         self._validators_args = {}
@@ -281,7 +281,7 @@ class _Prompt(Message):
     
     @property
     def is_tagged(self) -> bool:
-        return self._tag
+        return self._tag is not None
 
     @property
     def errors(self) -> list[Exception]:
@@ -310,7 +310,7 @@ class _Prompt(Message):
         new_args = {}
         tasks = []
         _tool_map = None
-        for block in self:
+        for block in (self.content if isinstance(self.content, list) else []):
             if isinstance(block, ToolCall) and block.result is None:
                 # TODO: Decide whether to store tools as list or dict
                 _tool_map = _tool_map or { t.name: t for t in self._tools }
@@ -350,8 +350,8 @@ class _Prompt(Message):
             if self._saves:
                 for key in self._saves:
                     new_args.update({self._saves[key]: get_arg(payload, key)})
-        if self.is_tagged:
-            new_args.update({ self.tag: payload })
+            if self.is_tagged:
+                new_args.update({ self.tag: payload })
         return new_args
 
     async def _validate_against(self, response: Message, args: dict[str, Any]) -> tuple[Message, Callable[[Message, Message], Message], Validator] | None:

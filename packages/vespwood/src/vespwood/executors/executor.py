@@ -76,7 +76,7 @@ class Executor(ABC):
         args: dict[str, Any], 
         generator: type[Generator] | Callable[[], Generator], 
         *, 
-        extras: dict[str, Any] = {},
+        extras: dict[str, Any] | None = None,
         interceptors: Sequence[Interceptor] = ()
     ) -> Run[dict[str, Any]]:
         ...
