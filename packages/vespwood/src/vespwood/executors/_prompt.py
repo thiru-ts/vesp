@@ -118,7 +118,6 @@ class _Prompt(Message):
                                 raise MissingStructureError(tool["structure"])
                         else:
                             structure = PromptStructure.load_from_dict(uuid.uuid5(uuid.UUID(prompt_unit.id), "tool" + tool["name"]), tool["structure"])
-
                         _tool = PromptTool(
                             structure=structure,
                             executor=executor,
@@ -310,7 +309,7 @@ class _Prompt(Message):
         new_args = {}
         tasks = []
         _tool_map = None
-        for block in (self.content if isinstance(self.content, list) else []):
+        for block in self.content:
             if isinstance(block, ToolCall) and block.result is None:
                 # TODO: Decide whether to store tools as list or dict
                 _tool_map = _tool_map or { t.name: t for t in self._tools }
@@ -326,7 +325,7 @@ class _Prompt(Message):
                     if returned_args:
                         new_args.update(returned_args)
                         args.update(returned_args)
-                elif isinstance(tool, PromptTool) and not tool.has_executor:
+                elif isinstance(tool, PromptTool):
                     tool = partial(tool, generator_factory, interceptors)
                 # Tool Call
                 try:
@@ -350,8 +349,12 @@ class _Prompt(Message):
             if self._saves:
                 for key in self._saves:
                     new_args.update({self._saves[key]: get_arg(payload, key)})
-            if self.is_tagged:
-                new_args.update({ self.tag: payload })
+        if self.is_tagged:
+            if isinstance(self.content, Structured):
+                new_args.update({ self.tag: self.content })
+            else:
+                content = [block.json if isinstance(block, ToolCall) else block for block in self.content]
+                new_args.update({ self.tag: content })
         return new_args
 
     async def _validate_against(self, response: Message, args: dict[str, Any]) -> tuple[Message, Callable[[Message, Message], Message], Validator] | None:

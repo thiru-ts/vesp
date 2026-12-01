@@ -77,6 +77,7 @@ class PromptUnit(Message):
 
         params = data.get("params")
         schema = data.get("schema")
+        print(data.get("tools"))
         tools = data.get("tools")
         hooks = data.get("hooks")
         validators = data.get("validators")
@@ -161,12 +162,43 @@ class PromptUnit(Message):
                 if isinstance(hook, str):
                     hooks.append(format_map(hook, prompt_mapping))
                 else:
-                    hook = {
-                        "name": format_map(hook["name"], prompt_mapping),
-                        "args": { format_map(k, prompt_mapping): format_map(v, prompt_mapping) for k, v in hook["args"].items() }
-                    }
-                    hooks.append(hook)
+                    _hook = { "name": format_map(hook["name"], prompt_mapping) }
+                    if "args" in hook:
+                        _hook["args"] = {}
+                        for k, v in hook["args"].items():
+                            _k = format_map(k, prompt_mapping)
+                            _v = format_map(v, prompt_mapping) if isinstance(v, str) else v
+                            _hook["args"][_k] = _v
+                    if "structure" in hook:
+                        if isinstance(hook["structure"], str):
+                            _hook["structure"] = format_map(hook["structure"], prompt_mapping)
+                        else:
+                            _hook["structure"] = hook["structure"]
+                    _hook.update({k: v for k, v in hook.items() if k not in ("name, args", "structure")})
+                    hooks.append(_hook)
             prompt._hooks = hooks
+        if prompt._tools:
+            tools = []
+            for tool in prompt._tools:
+                if isinstance(tool, str):
+                    tools.append(format_map(tool, prompt_mapping))
+                else: 
+                    _tool = { "name": format_map(tool["name"], prompt_mapping) }
+                    if "args" in tool:
+                        _tool["args"] = {}
+                        for k, v in tool["args"].items():
+                            _k = format_map(k, prompt_mapping)
+                            _v = format_map(v, prompt_mapping) if isinstance(v, str) else v
+                            _tool["args"][_k] = _v
+                    if "structure" in tool:
+                        if isinstance(tool["structure"], str):
+                            _tool["structure"] = format_map(tool["structure"], prompt_mapping)
+                        else:
+                            _tool["structure"] = tool["structure"]
+                    _tool.update({k: v for k, v in tool.items() if k not in ("name, args", "structure")})
+                    tools.append(_tool)
+            prompt._tools = tools
+                        
         if prompt._saves:
             prompt._saves = { format_map(key, prompt_mapping): format_map(to, prompt_mapping) for key, to in prompt._saves.items() }
         return prompt

@@ -1,10 +1,9 @@
 import inspect
-from typing import Any, Callable, Sequence, TypeVar
+from typing import Any, Callable, Sequence
 import uuid
 import asyncio
 from vespwood.run import Run, RunRestoreData
 from vespwood.validator.validator import Validator
-from vespwood_generator.blocks.block import Block
 from vespwood.executors.executor import Executor
 from vespwood_generator import (
     Generator,
@@ -82,7 +81,7 @@ class AsyncExecutor(Executor):
         *, 
         extras: dict[str, Any],
         interceptors: Sequence[Interceptor] = ()
-    ) -> dict[str, Any]:
+    ):
         generator = generator_factory()
 
         inplace_schemas = []
@@ -108,81 +107,75 @@ class AsyncExecutor(Executor):
 
         message_list = MessageList.from_prompt_structure(prompt_structure, args=args, structures=structures, extras=extras)
 
-        try:
-            messages, args, awaited_prompt = message_list.get_messages()
+        messages, args, awaited_prompt = message_list.get_messages()
 
-            while awaited_prompt:    
-                try:
-                    awaited_prompt = _Prompt.from_prompt_unit(
-                        awaited_prompt,
-                        executor=self,
-                        schemas=self._schemas + inplace_schemas,
-                        tools=self._tools,
-                        hooks=self._hooks,
-                        validators=self._validators,
-                        structures=structures
+        while awaited_prompt:    
+            try:
+                awaited_prompt = _Prompt.from_prompt_unit(
+                    awaited_prompt,
+                    executor=self,
+                    schemas=self._schemas + inplace_schemas,
+                    tools=self._tools,
+                    hooks=self._hooks,
+                    validators=self._validators,
+                    structures=structures
+                )
+
+                if awaited_prompt.awaited_type == AwaitedType.REQUIRE_CONTENT:    
+                    await invoke_funcs(
+                        interceptors,
+                        session_id,
+                        awaited_prompt.id,
+                        messages,
+                        args, 
+                        awaited_prompt.schema,
+                        awaited_prompt.tools,
+                        awaited_prompt.hooks,
+                        awaited_prompt.validators,
+                        awaited_prompt.saves,
+                        awaited_prompt.tag
                     )
 
-                    if awaited_prompt.awaited_type == AwaitedType.REQUIRE_CONTENT:    
-                        await invoke_funcs(
-                            interceptors,
-                            session_id,
-                            awaited_prompt.id,
-                            messages,
+                    async def get_valid_response(msgs: list[Message], prompt: _Prompt) -> Message:
+                        response = await generator.get_response(
+                            msgs, 
                             args, 
-                            awaited_prompt.schema,
-                            awaited_prompt.tools,
-                            awaited_prompt.hooks,
-                            awaited_prompt.validators,
-                            awaited_prompt.saves,
-                            awaited_prompt.tag
+                            prompt.schema, 
+                            prompt.tools, 
+                            self._continue_on_max_token, 
+                            self._retry_on_rate_limit, 
+                            self._retry_with_delay
                         )
 
-                        async def get_valid_response(msgs: list[Message], prompt: _Prompt) -> Message:
-                            response = await generator.get_response(
-                                msgs, 
-                                args, 
-                                prompt.schema, 
-                                prompt.tools, 
-                                self._continue_on_max_token, 
-                                self._retry_on_rate_limit, 
-                                self._retry_with_delay
-                            )
+                        error = await prompt.load_message(response, args)
+                        if error:
+                            validator_message, merge, validator = error
 
-                            error = await prompt.load_message(response, args)
-                            if error:
-                                validator_message, merge, validator = error
+                            callbacks = list(map(lambda i: i.on_validation_error_callback, interceptors))
+                            await invoke_funcs(callbacks, session_id, prompt.id, validator, response, validator_message)
 
-                                callbacks = list(map(lambda i: i.on_validation_error_callback, interceptors))
-                                await invoke_funcs(callbacks, session_id, prompt.id, validator, response, validator_message)
+                            new_response = await get_valid_response(messages + [response, validator_message], prompt)
+                            response = merge(response, new_response)
 
-                                new_response = await get_valid_response(messages + [response, validator_message], prompt)
-                                response = merge(response, new_response)
-                                prompt._content = response.content
+                        return response
 
-                            return response
+                    valid_response = await get_valid_response(messages, awaited_prompt)
 
-                        valid_response = await get_valid_response(messages, awaited_prompt)
+                    on_response_callbacks = list(map(lambda i: i.on_response_callback, interceptors))
+                    await invoke_funcs(on_response_callbacks, session_id, awaited_prompt.id, valid_response)
+                    
+                new_args = await awaited_prompt.invoke(generator_factory, args, interceptors=interceptors)
+                message_list.update_content(awaited_prompt.id, awaited_prompt.content, args=new_args)
 
-                        on_response_callbacks = list(map(lambda i: i.on_response_callback, interceptors))
-                        await invoke_funcs(on_response_callbacks, session_id, awaited_prompt.id, valid_response)
-                        
-                    new_args = await awaited_prompt.invoke(generator_factory, args, interceptors=interceptors)
-                    message_list.update_content(awaited_prompt.id, awaited_prompt.content, args=new_args)
+                yield message_list.args, message_list.extras
 
-                    if awaited_prompt.stop_generation:
-                        print("StopGeneration exception encountered. Stopping generation.")
-                        break
-
-                    messages, args, awaited_prompt = message_list.get_messages()
-                except StopGeneration as e:
+                if awaited_prompt.stop_generation:
+                    print("StopGeneration exception encountered. Stopping generation.")
                     break
 
-            return message_list.args
-        except Exception as e:
-            e.stashed_args = args
-            e.stashed_extras = extras
-            raise e
+                messages, args, awaited_prompt = message_list.get_messages()
+            except StopGeneration as e:
+                break
 
     
     def __start_run__(
@@ -195,29 +188,18 @@ class AsyncExecutor(Executor):
         *, 
         extras: dict[str, Any],
         interceptors: Sequence[Interceptor] = ()
-    ) -> Run[dict[str, Any]]:
-        stash_data: asyncio.Future | None = None
-
-        class AsyncRun(Run[dict[str, Any]]):
-            def _link_task(self, task: asyncio.Task[dict[str, Any]]):
-                self._task = task
-                def done_callback(t: asyncio.Task[dict[str, Any]]):
-                    try:
-                        self.set_result(t.result())
-                    except asyncio.CancelledError as e:
-                        stash_data.set_result((e.stashed_args, e.stashed_extras))
-                    except Exception as e:
-                        self.set_exception(e, e.stashed_args, e.stashed_extras)
-                self._task.add_done_callback(done_callback)
-
-            def __run__(self, args: dict[str, Any], *, extras: dict[str, Any] = {}):
-                task = asyncio.create_task(executor.__complete__(name, description, prompt_structure, args, generator_factory, extras=extras, interceptors=interceptors))
-                self._link_task(task)
-
-            async def __halt__(self, msg: Any | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
-                stash_data = asyncio.Future()
-                self._task.cancel(msg)
-                return await stash_data
+    ) -> Run:
+        class AsyncRun(Run):
+            def run(self, args: dict[str, Any], *, extras: dict[str, Any] = {}):
+                return executor.__complete__(
+                    name, 
+                    description, 
+                    prompt_structure, 
+                    args, 
+                    generator_factory, 
+                    extras=extras, 
+                    interceptors=interceptors
+                )
 
         return AsyncRun(args, extras=extras)
     
@@ -232,8 +214,8 @@ class AsyncExecutor(Executor):
         *, 
         extras: dict[str, Any] | None = None,
         interceptors: Sequence[Interceptor] = ()
-    ) -> Run[dict[str, Any]]:
-        extras = {} if extras is None else extras
+    ) -> Run:
+        
         if prompt_structure.params:
             params = set(map(lambda p: p if isinstance(p, str) else list(p)[0], prompt_structure.params))
             if diff := params - set(args):
@@ -248,7 +230,7 @@ class AsyncExecutor(Executor):
             interceptors=interceptors
         )
 
-    def resume_with(self, run_restore_data: RunRestoreData, generator_factory: Callable[[], Generator], *, interceptors: list[Interceptor]) -> Run[dict[str, Any]]:
+    def resume_with(self, run_restore_data: RunRestoreData, generator_factory: Callable[[], Generator], *, interceptors: list[Interceptor]) -> Run:
         # TODO:
         ...
 

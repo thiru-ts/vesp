@@ -216,10 +216,11 @@ class PromptStructure:
     def to_prompt_list(id: uuid.UUID, data: PromptStructureData) -> list[PromptUnit | PromptStructure]:
         prompt_list = []
         for idx, prompt in enumerate(data):
+            id = uuid.uuid5(id, str(idx))
             if any(key in prompt for key in ("iterator", "in", "when", "switch", "if", "while", "structure")):
-                prompt_list.append(PromptStructure.load_from_dict(uuid.uuid5(id, str(idx)), prompt))
+                prompt_list.append(PromptStructure.load_from_dict(id, prompt))
             else:
-                prompt_list.append(PromptUnit.load_from_dict(uuid.uuid5(id, str(idx)), prompt))
+                prompt_list.append(PromptUnit.load_from_dict(id, prompt))
         return prompt_list
     
 
@@ -655,9 +656,7 @@ class PromptStructure:
                     if awaited_prompt: return msgs, awaited_prompt
                 elif isinstance(prompt, PromptUnit):
                     prompt = prompt.hydrate(format_keys)
-                    print("Hydrated")
                     if "content_" + prompt.id in extras:
-                        print("Content Found")
                         content = extras["content_" + prompt.id]
                         prompt.update_content(content)
                     if prompt.is_awaited:
