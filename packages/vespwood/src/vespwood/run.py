@@ -29,7 +29,7 @@ class RunState(Enum):
 
 
 class Run(Awaitable[dict[str, Any] | None]):
-    def __init__(self, args: dict[str, Any], *, extras: dict[str, Any] = {}):
+    def __init__(self, args: dict[str, Any], *, extras: dict[str, Any] | None = None):
         self._on_restart_callbacks: list[Callable[[dict[str, Any]], None | Awaitable[None]]] = []
         self._on_pause_callbacks: list[Callable[[dict[str, Any], dict[str, Any]], None | Awaitable[None]]] = []
         self._on_resume_callbacks: list[Callable[[dict[str, Any], dict[str, Any]], None | Awaitable[None]]] = []
@@ -41,7 +41,7 @@ class Run(Awaitable[dict[str, Any] | None]):
         self._lock: asyncio.Lock = asyncio.Lock()
         self._initial_args = args
         self._stashed_args = args
-        self._stashed_extras = extras
+        self._stashed_extras = extras if extras is not None else {}
         self._future: asyncio.Future[dict[str, Any] | None] = asyncio.get_event_loop().create_future()
         self._task = asyncio.create_task(self.__run__())
 

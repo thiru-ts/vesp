@@ -156,6 +156,7 @@ class AsyncExecutor(Executor):
 
                             new_response = await get_valid_response(messages + [response, validator_message], prompt)
                             response = merge(response, new_response)
+                            prompt._content = response.content
 
                         return response
 
@@ -215,7 +216,9 @@ class AsyncExecutor(Executor):
         extras: dict[str, Any] | None = None,
         interceptors: Sequence[Interceptor] = ()
     ) -> Run:
-        
+        if extras is None:
+            extras = {}
+
         if prompt_structure.params:
             params = set(map(lambda p: p if isinstance(p, str) else list(p)[0], prompt_structure.params))
             if diff := params - set(args):
